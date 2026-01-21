@@ -1,0 +1,1087 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Packative Marketing Dashboard (Mock v3)</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root{
+      --bg:#fafafa; --card:#ffffff; --border:#e6e6e6; --muted:#666; --text:#111;
+      --shadow: 0 2px 10px rgba(0,0,0,.05);
+      --radius: 14px;
+    }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 24px; background:var(--bg); color:var(--text); }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    .sub { color:#555; margin: 0 0 18px; line-height: 1.45; }
+    .note { color:#555; font-size: 13px; line-height: 1.5; }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+    .title { font-size: 14px; font-weight: 800; margin: 0 0 10px; }
+    .desc { font-size: 12.5px; color: var(--muted); line-height: 1.45; margin-top: 8px; }
+    .questionCard {
+      background: #f3f4f6;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .questionCard .qLabel { font-size: 12px; font-weight: 800; color:#374151; }
+    .questionCard .qText { font-size: 14px; font-weight: 800; margin-top: 4px; color:#111827; }
+    .pillRow { display:flex; gap:10px; flex-wrap: wrap; margin-top: 10px; }
+    .pill {
+      font-size: 12px; color:#374151; background:#fff; border:1px solid #e5e7eb;
+      padding: 6px 10px; border-radius: 999px;
+    }
+    .kpis { display:flex; gap: 12px; flex-wrap: wrap; }
+    .kpi { background:#f5f5f5; border-radius: 12px; padding: 10px 12px; min-width: 220px; border:1px solid #e9e9e9; }
+    .kpi .label { font-size: 12px; color:#666; }
+    .kpi .value { font-size: 20px; font-weight: 900; margin-top: 2px; }
+
+    .controls { display:flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+    .controls label { font-size: 12px; color:#374151; display:flex; gap:6px; align-items:center; }
+    select, input[type="number"]{
+      border:1px solid var(--border); border-radius: 10px; padding: 6px 8px; background:#fff;
+      font-size: 12px;
+    }
+
+    .metaRow{
+      display:flex; gap:10px; flex-wrap: wrap; align-items: center;
+      margin: 8px 0 2px;
+    }
+    .badge{
+      font-size: 12px; color:#111827; background:#f3f4f6; border:1px solid #e5e7eb;
+      padding: 6px 10px; border-radius: 999px;
+    }
+    .deltaUp{ color:#0a7d3b; font-weight: 800; }
+    .deltaDown{ color:#b42318; font-weight: 800; }
+
+    table.deltaTable{
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+    .deltaTable th, .deltaTable td{
+      border-top: 1px solid #eee;
+      padding: 8px 6px;
+      text-align: left;
+      color:#374151;
+    }
+    .deltaTable th{ color:#6b7280; font-weight:700; }
+    .deltaTable td strong{ color:#111827; }
+
+    canvas { width: 100% !important; height: 320px !important; }
+    .span-12 { grid-column: span 12; }
+    .span-6 { grid-column: span 6; }
+    .span-4 { grid-column: span 4; }
+    .span-8 { grid-column: span 8; }
+
+    @media (max-width: 1100px) {
+      .span-6, .span-4, .span-8 { grid-column: span 12; }
+      canvas { height: 300px !important; }
+      .kpi { min-width: 160px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Marketing Dashboard (Mock v3)</h1>
+  <p class="sub">
+    더미 데이터로 PostHog 대시보드가 어떤 형태로 시각화될지 보여주는 목업입니다.<br/>
+    <span class="note">공통 원칙: Daily=이상탐지용, Weekly=운영 모니터링(WoW), Monthly=의사결정(MoM). 채널 비교는 <b>acquisition_channel</b> breakdown.</span>
+  </p>
+
+  <!-- KPI Summary (Top) -->
+  <div class="card span-12">
+    <div class="title">KPI 요약 (이번주=월~일 누적 / 이번달=MTD 누적)</div>
+    <div class="kpis" id="kpiRow"></div>
+    <div class="desc">
+      해석: 상단 KPI는 “현상(유입/전환) + 구조(Paid/Non-Paid 기여)”를 한 번에 파악하기 위한 요약입니다.
+    </div>
+  </div>
+
+  <!-- Global controls -->
+  <div class="card span-12" style="margin-top:16px;">
+    <div class="title">대시보드 공통 설정 (목업용 컨트롤)</div>
+    <div class="controls">
+      <label>채널 필터
+        <select id="channelFilter">
+          <option value="all">All</option>
+          <option value="paid">Paid only</option>
+          <option value="nonpaid">Non-Paid only</option>
+        </select>
+      </label>
+      <label>Top N + Others
+        <input id="topN" type="number" min="3" max="10" value="5"/>
+      </label>
+      <span class="pill">Breakdown: acquisition_channel</span>
+      <span class="pill">Weekly: WoW 비교</span>
+      <span class="pill">Monthly: MoM 비교</span>
+    </div>
+    <div class="desc">
+      이 컨트롤은 “요구사항의 필터/TopN+Others”를 목업에서 확인하기 위한 UI입니다.
+      실제 PostHog 구현에서는 Insight 레벨 필터/Breakdown/그룹핑으로 대응합니다.
+    </div>
+  </div>
+
+  <div class="grid" style="margin-top:16px;">
+
+    <!-- ===================== Q1 ===================== -->
+    <div class="card span-12">
+      <div class="questionCard">
+        <div class="qLabel">Q1</div>
+        <div class="qText">현재 트래픽 증가가 전환 기여 증가로 이어지고 있는가?</div>
+        <div class="pillRow">
+          <div class="pill">판단 로직: 트래픽 추이 ↔ 전환/기여 추이 동행 여부</div>
+          <div class="pill">Weekly=WoW 모니터링</div>
+          <div class="pill">Monthly=MoM 의사결정</div>
+        </div>
+      </div>
+      <div class="desc">
+        해석법: (1) 유입이 증가할 때 구매/문의 전환도 같이 증가하면 “질 유지”. (2) 유입만 증가하고 전환이 정체/하락하면 “질 저하” 가능성.
+        퍼널이 다르므로 구매 퍼널(온라인/견적주문)과 문의 퍼널(견적문의)을 분리해서 확인합니다.
+      </div>
+    </div>
+
+    <!-- Q1-1 Total traffic trend -->
+    <div class="card span-6">
+      <div class="title">Q1-1. 전체 유입 수 트렌드 (Weekly) + WoW 확인</div>
+      <div class="metaRow" id="meta-trafficTrend"></div>
+      <canvas id="trafficTrend"></canvas>
+      <div id="table-trafficTrend"></div>
+      <div class="desc">
+        이 차트로 답하는 방식: 유입이 증가할 때, 구매/문의 전환도 동행하는지(Q1-2~4) 함께 봅니다.
+        회색 비교선은 “이전 주 값(1주 시프트)”을 같은 축에 겹쳐 보여줘서 WoW 변화를 직관적으로 확인하게 합니다.
+      </div>
+    </div>
+
+    <!-- Q1-2 Paid contributed online order conversions -->
+    <div class="card span-6">
+      <div class="title">Q1-2. Paid 기여 구매 전환수(온라인 주문) 트렌드 (Weekly) + WoW 확인</div>
+      <div class="metaRow" id="meta-paidPurchaseTrend"></div>
+      <canvas id="paidPurchaseTrend"></canvas>
+      <div id="table-paidPurchaseTrend"></div>
+      <div class="desc">
+        이 차트로 답하는 방식: Paid가 “온라인 주문 전환”을 실제로 견인하는지 확인합니다.
+        유입↑인데 Paid 구매전환이 정체면, 타겟/랜딩/오퍼/측정 이슈 가능성이 있습니다.
+      </div>
+    </div>
+
+    <!-- Q1-3 Paid contributed inquiry conversions -->
+    <div class="card span-6">
+      <div class="title">Q1-3. Paid 기여 문의 전환수(견적 문의) 트렌드 (Weekly) + WoW 확인</div>
+      <div class="metaRow" id="meta-paidInquiryTrend"></div>
+      <canvas id="paidInquiryTrend"></canvas>
+      <div id="table-paidInquiryTrend"></div>
+      <div class="desc">
+        이 차트로 답하는 방식: Paid가 “문의(견적문의) 전환”을 얼마나 만드는지 확인합니다.
+        구매(Q1-2)와 문의(Q1-3)를 분리하면 Paid의 기여 성격을 명확히 구분할 수 있습니다.
+      </div>
+    </div>
+
+    <!-- Q1-4 Channel contributed conversions -->
+    <div class="card span-6">
+      <div class="title">Q1-4. 채널별 주문 전환수(온라인+견적주문=스택) + 문의 전환수(별도 바) (Weekly)</div>
+      <canvas id="channelOrderAndInquiry"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식:
+        <br/>- 가로 스택바(온라인주문+견적주문)는 “주문 전환 규모”를 보여줍니다.
+        <br/>- 옆의 별도 바(견적문의)는 “주문이 아닌 문의 전환” 규모를 보여줍니다.
+        <br/>정렬(내림차순)은 “전체 주문전환(온라인+견적주문) 기준”이라, 주문 기여가 큰 채널을 상단에서부터 빠르게 확인할 수 있습니다.
+      </div>
+    </div>
+
+    <!-- Q1-5 Channel conversion contribution (monthly snapshot) -->
+    <div class="card span-12">
+      <div class="title">Q1-5. 채널별 전환 기여도 스냅샷 (Monthly, MoM 비교용) — Pie</div>
+      <canvas id="channelContributionPie"></canvas>
+      <div class="desc">
+        전환 기여도 공식:
+        <br/><b>채널별 전환 기여도(%) = (해당 채널 전환 수 ÷ 전체 전환 수) × 100</b>
+        <br/>이 차트로 답하는 방식: 월 단위로 “전체 전환에서 채널이 차지하는 비중”을 확인합니다. (Top N + Others 적용)
+        비율 지표이므로 WoW보다는 MoM 스냅샷 비교가 적합합니다.
+      </div>
+    </div>
+
+    <!-- ===================== Q2 ===================== -->
+    <div class="card span-12">
+      <div class="questionCard">
+        <div class="qLabel">Q2</div>
+        <div class="qText">Paid / Non-Paid 유입 중 실제 전환 기여도가 가장 높은 채널은 어디인가?</div>
+        <div class="pillRow">
+          <div class="pill">판단 로직: 유입량이 아니라 “전환 기여 비중”으로 평가</div>
+          <div class="pill">Monthly=채널 랭킹 변화 확인</div>
+        </div>
+      </div>
+      <div class="desc">
+        해석법: (1) Paid vs Non-Paid 기여도를 먼저 보고(구조), (2) 채널 랭킹에서 “확장/유지 1순위”를 도출합니다.
+      </div>
+    </div>
+
+    <div class="card span-4">
+      <div class="title">Q2-1. Paid vs Non-Paid 전환 기여도 (Monthly)</div>
+      <canvas id="paidNonPaidDonut"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: Paid/Non-Paid가 전체 전환에서 차지하는 비중을 확인합니다.
+      </div>
+    </div>
+
+    <div class="card span-8">
+      <div class="title">Q2-2. 채널별 전환 기여도 랭킹 (Monthly)</div>
+      <canvas id="channelContributionRanking"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: “현 시점에서 전환에 가장 기여하는 채널 Top N”을 식별합니다. (Top N + Others 적용)
+      </div>
+    </div>
+
+    <div class="card span-12">
+      <div class="title">Q2-3. 채널별 전환 구성 변화 (Monthly, 100% Stacked) — 온라인주문 vs 견적주문 vs 견적문의</div>
+      <canvas id="channelMixMonthly"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: 같은 기여도라도 전환의 “구성”이 다를 수 있습니다.
+        <br/>- <b>온라인 주문</b> 비중이 높으면 즉시 매출 성격이 강함
+        <br/>- <b>견적 주문</b> 비중이 높으면 견적 퍼널의 주문화가 잘 되는 채널일 가능성
+        <br/>- <b>견적 문의</b> 비중이 높으면 퍼널 품질(문의→주문 전환율) 관리가 중요
+      </div>
+    </div>
+
+    <!-- ===================== Q3 ===================== -->
+    <div class="card span-12">
+      <div class="questionCard">
+        <div class="qLabel">Q3</div>
+        <div class="qText">유입은 많지만 전환 기여도가 낮아 관리가 필요한 채널은 어디인가?</div>
+        <div class="pillRow">
+          <div class="pill">판단 로직: 유입 비중 vs 전환 기여도 괴리</div>
+          <div class="pill">Monthly=격차 확대 여부 확인</div>
+        </div>
+      </div>
+      <div class="desc">
+        해석법: “유입은 많은데 기여가 낮은 채널”을 즉시 식별하고, (타겟/메시지/랜딩/폼/측정) 중 무엇이 문제인지 추가 분석 대상으로 올립니다.
+      </div>
+    </div>
+
+    <div class="card span-6">
+      <div class="title">Q3-1. 채널별 유입 비중 (Monthly)</div>
+      <canvas id="trafficShareMonthly"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: 채널이 전체 유입에서 차지하는 비중을 확인합니다.
+      </div>
+    </div>
+
+    <div class="card span-6">
+      <div class="title">Q3-3. 전환 기여 격차 = (전환기여도 − 유입비중) (Monthly)</div>
+      <canvas id="contributionGap"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: 음수(−)일수록 “유입 대비 기여가 낮음” → 관리 대상.
+        양수(+)일수록 “작은 유입으로 큰 기여” → 유지/확장 우선.
+      </div>
+    </div>
+
+    <div class="card span-12">
+      <div class="title">Q3-4. 채널별 유입(Volume) vs 전환율(Efficiency) (Weekly, Scatter)</div>
+      <canvas id="trafficVsCvr"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: 오른쪽 아래(유입 많고 전환율 낮음)는 “낭비 가능성”, 왼쪽 위(유입 적고 전환율 높음)는 “확장 후보”.
+      </div>
+    </div>
+
+    <!-- ===================== Q4 ===================== -->
+    <div class="card span-12">
+      <div class="questionCard">
+        <div class="qLabel">Q4</div>
+        <div class="qText">ICP 유입 비중은 채널별로 어떻게 달라지고 있는가?</div>
+        <div class="pillRow">
+          <div class="pill">판단 로직: ICP는 사후 LTV 기반 cohort</div>
+          <div class="pill">Monthly=스냅샷 + MoM 비교</div>
+        </div>
+      </div>
+      <div class="desc">
+        해석법: ICP 비중이 높은 채널은 “전략적 적합도”가 높을 가능성이 큽니다.
+      </div>
+    </div>
+
+    <div class="card span-12">
+      <div class="title">Q4-1/2. 채널별 ICP 비중 (유입 기준 vs 전환 기준) (Monthly)</div>
+      <canvas id="icpShare"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: 유입 기준 ICP 비중이 높고, 전환 기준 ICP 비중도 높으면 “질 높은 전환 구조” 가능성이 큼.
+      </div>
+    </div>
+
+    <div class="card span-12">
+      <div class="title">Q4-3. ICP vs Non-ICP 전환율 비교 (Monthly)</div>
+      <canvas id="icpVsNonIcpCvr"></canvas>
+      <div class="desc">
+        이 차트로 답하는 방식: ICP가 Non-ICP보다 전환율이 높으면 ICP 정의(또는 cohort)가 타당할 가능성이 큼.
+      </div>
+    </div>
+
+    <!-- ===================== Q5 ===================== -->
+    <div class="card span-12">
+      <div class="questionCard">
+        <div class="qLabel">Q5 (보조)</div>
+        <div class="qText">전환 효율은 비용 대비 합리적인가?</div>
+        <div class="pillRow">
+          <div class="pill">Paid=주간 트렌드 + 월 비교</div>
+          <div class="pill">All-in=월 단위 판단</div>
+        </div>
+      </div>
+      <div class="desc">
+        해석법: CPA는 단독 판단이 아니라 Q2/Q3의 기여·격차와 함께 봅니다.
+      </div>
+    </div>
+
+    <div class="card span-6">
+      <div class="title">Q5-1. Paid CPA – 견적 문의 (Weekly) + WoW 확인</div>
+      <div class="metaRow" id="meta-paidCpaInquiry"></div>
+      <canvas id="paidCpaInquiry"></canvas>
+      <div id="table-paidCpaInquiry"></div>
+      <div class="desc">
+        회색 비교선은 “이전 주 값(1주 시프트)”입니다. WoW 상승이 지속되면 타겟/소재/랜딩/폼/측정 점검 필요.
+      </div>
+    </div>
+
+    <div class="card span-6">
+      <div class="title">Q5-2. Paid CPA – 구매 (Weekly) + WoW 확인</div>
+      <div class="metaRow" id="meta-paidCpaPurchase"></div>
+      <canvas id="paidCpaPurchase"></canvas>
+      <div id="table-paidCpaPurchase"></div>
+      <div class="desc">
+        회색 비교선은 “이전 주 값(1주 시프트)”입니다. WoW 악화 + (Q3 기여 격차 음수 확대) 동시 발생 시 강한 조정 신호.
+      </div>
+    </div>
+
+    <div class="card span-12">
+      <div class="title">Q5-3. All-in CPA (Monthly) + MoM 확인</div>
+      <div class="metaRow" id="meta-allInCpa"></div>
+      <canvas id="allInCpa"></canvas>
+      <div id="table-allInCpa"></div>
+      <div class="desc">
+        회색 비교선은 “이전 월 값(1개월 시프트)”입니다. 월 단위로 전체 비용 효율이 개선/악화되는지 확인합니다.
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // -----------------------------
+    // Mock Data (더미)
+    // -----------------------------
+    const weeks = ["W-7","W-6","W-5","W-4","W-3","W-2","W-1","W0"];
+
+    // Weekly traffic
+    const trafficWeekly = [12000, 12500, 13200, 12800, 14000, 15000, 14800, 16200];
+
+    // Monthly labels
+    const months = ["M-2","M-1","M0"];
+    const trafficMonthly = [52000, 58500, 61200];
+
+    // Weekly conversions (separate funnels)
+    const inquiryWeeklyTotal =  [210, 220, 230, 230, 240, 250, 250, 280]; // 견적 문의
+    const purchaseWeeklyTotal = [110, 120, 130, 125, 150, 160, 155, 180]; // 온라인 주문
+
+    // Paid contributed conversions (weekly)
+    const inquiryWeeklyPaid  =  [80, 85, 90, 88, 95, 100, 98, 112];
+    const purchaseWeeklyPaid =  [60, 62, 70, 66, 78, 82, 80, 92];
+
+    // Channels (acquisition_channel)
+    const channelsAll = ["Google Ads","Meta Ads","Naver Ads","SEO","Direct","Referral","Email","Partners"];
+    const channelGroup = {
+      paid: new Set(["Google Ads","Meta Ads","Naver Ads"]),
+      nonpaid: new Set(["SEO","Direct","Referral","Email","Partners"])
+    };
+
+    // Weekly channel conversions snapshot (W0) — orders split + inquiry separate
+    const channelWeekly = {
+      onlineOrder: [42, 20, 12, 40, 30, 6, 10, 20],
+      quoteOrder:  [18,  6,  4, 22, 16, 2,  5,  9],
+      inquiry:     [60, 30, 14, 80, 50, 8, 18, 20]
+    };
+
+    // Monthly shares (traffic share, conversion share)
+    const trafficShareByChannel = [0.20,0.14,0.08,0.24,0.16,0.06,0.05,0.07]; // sum=1.00
+    const convShareByChannel    = [0.24,0.11,0.06,0.27,0.18,0.04,0.03,0.07]; // sum=1.00
+
+    // Paid vs Non-Paid contribution (weekly snapshot for KPI / donut)
+    const paidConvShareThisWeek = 0.56;
+    const nonPaidConvShareThisWeek = 0.44;
+
+    // Monthly conversion mix by channel — Online Order vs Quote Order vs Inquiry (sums to 1.0 each channel)
+    const monthlyMix3 = {
+      onlineShare:     [0.40,0.38,0.35,0.32,0.44,0.30,0.28,0.34],
+      quoteOrderShare: [0.18,0.17,0.16,0.18,0.16,0.18,0.18,0.18],
+      inquiryShare:    [0.42,0.45,0.49,0.50,0.40,0.52,0.54,0.48]
+    };
+
+    // Scatter (weekly) traffic volume & conversion rate by channel (W0)
+    const trafficWeeklyByChannel = [5200, 4100, 1800, 3600, 2400, 900, 800, 1100];
+    const cvrWeeklyByChannel =     [0.045,0.028,0.031,0.052,0.038,0.026,0.030,0.034];
+
+    // ICP share (monthly) by channel
+    const icpShareInbound =     [0.55, 0.22, 0.30, 0.60, 0.48, 0.35, 0.32, 0.40];
+    const icpShareConversion =  [0.62, 0.18, 0.28, 0.66, 0.51, 0.33, 0.30, 0.42];
+
+    // ICP vs Non-ICP conversion rate (monthly)
+    const icpCvrMonthly = [0.065, 0.071, 0.074];
+    const nonIcpCvrMonthly = [0.028, 0.031, 0.033];
+
+    // CPA mock series (weekly)
+    const paidCpaInquiryWeekly = [22000, 21000, 23000, 24000, 23500, 22800, 25000, 24500];
+    const paidCpaPurchaseWeekly = [48000, 47000, 51000, 53000, 52000, 50500, 56000, 54500];
+
+    // All-in CPA monthly
+    const allInCpaMonthly = [62000, 59000, 60500];
+
+    // -----------------------------
+    // Helpers
+    // -----------------------------
+    function formatInt(x){ return Math.round(x).toLocaleString(); }
+
+    function pctChange(curr, prev){
+      if(prev === 0 || prev == null) return null;
+      return ((curr - prev) / prev) * 100;
+    }
+
+    function deltaClass(p){
+      if(p == null) return "";
+      return p >= 0 ? "deltaUp" : "deltaDown";
+    }
+
+    function baseOptions(){
+      return {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: "top" } },
+        scales: {
+          x: { grid: { display: false } },
+          y: { beginAtZero: true }
+        }
+      };
+    }
+
+    function applyFilter(chList, valuesList, filterMode){
+      const outChannels = [];
+      const outValues = [];
+      for (let i=0;i<chList.length;i++){
+        const c = chList[i];
+        const isPaid = channelGroup.paid.has(c);
+        const isNon = channelGroup.nonpaid.has(c);
+        if(filterMode === "paid" && !isPaid) continue;
+        if(filterMode === "nonpaid" && !isNon) continue;
+        outChannels.push(c);
+        outValues.push(valuesList[i]);
+      }
+      return { outChannels, outValues };
+    }
+
+    function topNPlusOthers(chList, valList, topN){
+      const pairs = chList.map((c,i)=>({c, v: valList[i]})).sort((a,b)=>b.v-a.v);
+      const top = pairs.slice(0, topN);
+      const rest = pairs.slice(topN);
+      const others = rest.reduce((acc,p)=>acc + p.v, 0);
+      const labels = top.map(p=>p.c);
+      const values = top.map(p=>p.v);
+      if (rest.length > 0){
+        labels.push("Others");
+        values.push(others);
+      }
+      return { labels, values };
+    }
+
+    // Creates a "previous period (shifted)" series: prev[i] = curr[i-1], prev[0]=null
+    function shiftedPrev(arr){
+      const out = new Array(arr.length).fill(null);
+      for(let i=1;i<arr.length;i++) out[i] = arr[i-1];
+      return out;
+    }
+
+    function renderDeltaMeta(metaElId, series, labels, modeLabel){
+      const el = document.getElementById(metaElId);
+      if(!el) return;
+      const last = series[series.length - 1];
+      const prev = series[series.length - 2];
+      const p = pctChange(last, prev);
+
+      el.innerHTML = "";
+      const b1 = document.createElement("div");
+      b1.className = "badge";
+      b1.innerHTML = `${modeLabel} 현재: <b>${formatInt(last)}</b> (${labels[labels.length-1]})`;
+      el.appendChild(b1);
+
+      const b2 = document.createElement("div");
+      b2.className = "badge";
+      b2.innerHTML = `${modeLabel} 이전: <b>${formatInt(prev)}</b> (${labels[labels.length-2]})`;
+      el.appendChild(b2);
+
+      const b3 = document.createElement("div");
+      b3.className = "badge";
+      b3.innerHTML = `${modeLabel} 증감률: <span class="${deltaClass(p)}">${p == null ? "-" : (p>=0 ? "▲ " : "▼ ") + Math.abs(p).toFixed(1) + "%"}</span>`;
+      el.appendChild(b3);
+    }
+
+    function renderDeltaTable(containerId, currentLabel, prevLabel, currValue, prevValue){
+      const p = pctChange(currValue, prevValue);
+      const container = document.getElementById(containerId);
+      if(!container) return;
+
+      container.innerHTML = `
+        <table class="deltaTable">
+          <thead>
+            <tr>
+              <th>비교</th>
+              <th>값</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>${currentLabel}</td>
+              <td><strong>${formatInt(currValue)}</strong></td>
+            </tr>
+            <tr>
+              <td>${prevLabel}</td>
+              <td><strong>${formatInt(prevValue)}</strong></td>
+            </tr>
+            <tr>
+              <td>증감률</td>
+              <td><span class="${deltaClass(p)}"><strong>${p == null ? "-" : (p>=0 ? "▲ " : "▼ ") + Math.abs(p).toFixed(1) + "%"}</strong></span></td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    }
+
+    // -----------------------------
+    // KPI Summary (requested)
+    // -----------------------------
+    const thisWeekTraffic = trafficWeekly[trafficWeekly.length - 1];
+    const thisMonthTraffic = trafficMonthly[trafficMonthly.length - 1];
+    const thisWeekInquiry = inquiryWeeklyTotal[inquiryWeeklyTotal.length - 1];
+    const thisWeekPurchase = purchaseWeeklyTotal[purchaseWeeklyTotal.length - 1];
+
+    const kpis = [
+      { label: "이번주 누적 유입수 (월~일)", value: formatInt(thisWeekTraffic) },
+      { label: "이번달 누적 유입수 (MTD)", value: formatInt(thisMonthTraffic) },
+      { label: "이번주 누적 문의 전환수", value: formatInt(thisWeekInquiry) },
+      { label: "이번주 누적 구매 전환수", value: formatInt(thisWeekPurchase) },
+      { label: "이번주 Paid 전환기여도", value: Math.round(paidConvShareThisWeek*100) + "%" },
+      { label: "이번주 Non-Paid 전환기여도", value: Math.round(nonPaidConvShareThisWeek*100) + "%" },
+    ];
+
+    const kpiRow = document.getElementById("kpiRow");
+    kpis.forEach(k => {
+      const d = document.createElement("div");
+      d.className = "kpi";
+      d.innerHTML = `
+        <div class="label">${k.label}</div>
+        <div class="value">${k.value}</div>
+      `;
+      kpiRow.appendChild(d);
+    });
+
+    // -----------------------------
+    // Charts (re-render on filter/topN changes)
+    // -----------------------------
+    let charts = {};
+    function destroyCharts(){
+      Object.values(charts).forEach(ch => ch && ch.destroy());
+      charts = {};
+    }
+
+    function render(){
+      destroyCharts();
+
+      const filterMode = document.getElementById("channelFilter").value;
+      const topN = Math.max(3, Math.min(10, parseInt(document.getElementById("topN").value || "5", 10)));
+
+      // =====================
+      // Q1-1 Traffic trend with previous-week overlay
+      // =====================
+      renderDeltaMeta("meta-trafficTrend", trafficWeekly, weeks, "WoW");
+      renderDeltaTable(
+        "table-trafficTrend",
+        `이번주(${weeks[weeks.length-1]})`,
+        `전주(${weeks[weeks.length-2]})`,
+        trafficWeekly[trafficWeekly.length-1],
+        trafficWeekly[trafficWeekly.length-2]
+      );
+
+      charts.trafficTrend = new Chart(document.getElementById("trafficTrend"), {
+        type: "line",
+        data: {
+          labels: weeks,
+          datasets: [
+            { label: "전체 유입(Weekly)", data: trafficWeekly, tension: 0.25 },
+            { label: "비교(전주 시프트)", data: shiftedPrev(trafficWeekly), tension: 0.25, borderDash:[6,4] }
+          ]
+        },
+        options: baseOptions()
+      });
+
+      // =====================
+      // Q1-2 Paid purchase trend with overlay + WoW table
+      // =====================
+      renderDeltaMeta("meta-paidPurchaseTrend", purchaseWeeklyPaid, weeks, "WoW");
+      renderDeltaTable(
+        "table-paidPurchaseTrend",
+        `이번주(${weeks[weeks.length-1]})`,
+        `전주(${weeks[weeks.length-2]})`,
+        purchaseWeeklyPaid[purchaseWeeklyPaid.length-1],
+        purchaseWeeklyPaid[purchaseWeeklyPaid.length-2]
+      );
+
+      charts.paidPurchaseTrend = new Chart(document.getElementById("paidPurchaseTrend"), {
+        type: "line",
+        data: {
+          labels: weeks,
+          datasets: [
+            { label: "Paid 구매 전환수(온라인 주문)", data: purchaseWeeklyPaid, tension: 0.25 },
+            { label: "비교(전주 시프트)", data: shiftedPrev(purchaseWeeklyPaid), tension: 0.25, borderDash:[6,4] }
+          ]
+        },
+        options: baseOptions()
+      });
+
+      // =====================
+      // Q1-3 Paid inquiry trend with overlay + WoW table
+      // =====================
+      renderDeltaMeta("meta-paidInquiryTrend", inquiryWeeklyPaid, weeks, "WoW");
+      renderDeltaTable(
+        "table-paidInquiryTrend",
+        `이번주(${weeks[weeks.length-1]})`,
+        `전주(${weeks[weeks.length-2]})`,
+        inquiryWeeklyPaid[inquiryWeeklyPaid.length-1],
+        inquiryWeeklyPaid[inquiryWeeklyPaid.length-2]
+      );
+
+      charts.paidInquiryTrend = new Chart(document.getElementById("paidInquiryTrend"), {
+        type: "line",
+        data: {
+          labels: weeks,
+          datasets: [
+            { label: "Paid 문의 전환수(견적 문의)", data: inquiryWeeklyPaid, tension: 0.25 },
+            { label: "비교(전주 시프트)", data: shiftedPrev(inquiryWeeklyPaid), tension: 0.25, borderDash:[6,4] }
+          ]
+        },
+        options: baseOptions()
+      });
+
+      // =====================
+      // Q1-4 Channel horizontal: orders stacked + inquiry separate (side-by-side)
+      // - Orders stacked: online + quoteOrder (stack="orders")
+      // - Inquiry: separate bar (stack="inquiry")
+      // - Sort by total orders desc
+      // - Apply Paid/Non-Paid filter
+      // =====================
+      const tempRows = [];
+      for (let i=0;i<channelsAll.length;i++){
+        const c = channelsAll[i];
+        const isPaid = channelGroup.paid.has(c);
+        const isNon = channelGroup.nonpaid.has(c);
+        if(filterMode === "paid" && !isPaid) continue;
+        if(filterMode === "nonpaid" && !isNon) continue;
+
+        const online = channelWeekly.onlineOrder[i];
+        const quoteO = channelWeekly.quoteOrder[i];
+        const inquiry = channelWeekly.inquiry[i];
+        const totalOrders = online + quoteO;
+
+        tempRows.push({ c, online, quoteO, inquiry, totalOrders });
+      }
+      tempRows.sort((a,b)=>b.totalOrders - a.totalOrders);
+
+      const chSorted = tempRows.map(r=>r.c);
+      const onlineSorted = tempRows.map(r=>r.online);
+      const quoteSorted = tempRows.map(r=>r.quoteO);
+      const inquirySorted = tempRows.map(r=>r.inquiry);
+
+      charts.channelOrderAndInquiry = new Chart(document.getElementById("channelOrderAndInquiry"), {
+        type: "bar",
+        data: {
+          labels: chSorted,
+          datasets: [
+            { label: "온라인 주문 전환수", data: onlineSorted, stack: "orders" },
+            { label: "견적 주문 전환수", data: quoteSorted, stack: "orders" },
+            { label: "견적 문의 전환수(별도)", data: inquirySorted, stack: "inquiry" }
+          ]
+        },
+        options: {
+          ...baseOptions(),
+          indexAxis: "y",
+          scales: {
+            x: { stacked: true, grid: { display: false } },
+            y: { stacked: true, grid: { display: false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q1-5 Channel conversion contribution (Monthly) as Pie
+      // Apply filter + TopN+Others based on convShare
+      // =====================
+      const convShareFiltered = applyFilter(channelsAll, convShareByChannel, filterMode);
+      const convTop = topNPlusOthers(convShareFiltered.outChannels, convShareFiltered.outValues, topN);
+
+      charts.channelContributionPie = new Chart(document.getElementById("channelContributionPie"), {
+        type: "pie",
+        data: {
+          labels: convTop.labels,
+          datasets: [{
+            label: "전환 기여도(%)",
+            data: convTop.values.map(v => +(v*100).toFixed(1))
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: "bottom" } }
+        }
+      });
+
+      // =====================
+      // Q2-1 Paid vs Non-Paid donut
+      // =====================
+      charts.paidNonPaidDonut = new Chart(document.getElementById("paidNonPaidDonut"), {
+        type: "doughnut",
+        data: {
+          labels: ["Paid","Non-Paid"],
+          datasets: [{ data: [paidConvShareThisWeek*100, nonPaidConvShareThisWeek*100] }]
+        },
+        options: { responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:"bottom" } } }
+      });
+
+      // =====================
+      // Q2-2 Channel contribution ranking (Monthly)
+      // reuse convTop
+      // =====================
+      charts.channelContributionRanking = new Chart(document.getElementById("channelContributionRanking"), {
+        type: "bar",
+        data: {
+          labels: convTop.labels,
+          datasets: [{
+            label: "전환 기여도(%)",
+            data: convTop.values.map(v => +(v*100).toFixed(1))
+          }]
+        },
+        options: {
+          ...baseOptions(),
+          indexAxis: "y",
+          scales: {
+            x: { beginAtZero: true, ticks: { callback: (v)=> v + "%" }, grid: { display: false } },
+            y: { grid: { display: false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q2-3 Channel conversion mix (Monthly 100% stacked)
+      // Now: Online Order vs Quote Order vs Inquiry
+      // Apply filter + TopN grouping by convShare weights
+      // For "Others", weighted average by convShare weights.
+      // =====================
+      const mixData = (() => {
+        const filteredConv = applyFilter(channelsAll, convShareByChannel, filterMode);
+        const pairs = filteredConv.outChannels.map((c,i)=>({c, w: filteredConv.outValues[i]})).sort((a,b)=>b.w-a.w);
+        const top = pairs.slice(0, topN);
+        const rest = pairs.slice(topN);
+
+        const labels = top.map(p=>p.c);
+        const online = [];
+        const quoteO = [];
+        const inquiry = [];
+
+        function idx(ch){ return channelsAll.indexOf(ch); }
+
+        top.forEach(p => {
+          const i = idx(p.c);
+          online.push(monthlyMix3.onlineShare[i]*100);
+          quoteO.push(monthlyMix3.quoteOrderShare[i]*100);
+          inquiry.push(monthlyMix3.inquiryShare[i]*100);
+        });
+
+        if (rest.length > 0){
+          labels.push("Others");
+          const wSum = rest.reduce((a,b)=>a+b.w,0) || 1;
+
+          const onlineAvg = rest.reduce((a,p)=>a + p.w*monthlyMix3.onlineShare[idx(p.c)],0) / wSum;
+          const quoteAvg  = rest.reduce((a,p)=>a + p.w*monthlyMix3.quoteOrderShare[idx(p.c)],0) / wSum;
+          const inqAvg    = rest.reduce((a,p)=>a + p.w*monthlyMix3.inquiryShare[idx(p.c)],0) / wSum;
+
+          online.push(onlineAvg*100);
+          quoteO.push(quoteAvg*100);
+          inquiry.push(inqAvg*100);
+        }
+        return { labels, online, quoteO, inquiry };
+      })();
+
+      charts.channelMixMonthly = new Chart(document.getElementById("channelMixMonthly"), {
+        type: "bar",
+        data: {
+          labels: mixData.labels,
+          datasets: [
+            { label: "온라인 주문 비중(%)", data: mixData.online, stack: "mix" },
+            { label: "견적 주문 비중(%)", data: mixData.quoteO, stack: "mix" },
+            { label: "견적 문의 비중(%)", data: mixData.inquiry, stack: "mix" }
+          ]
+        },
+        options: {
+          ...baseOptions(),
+          scales: {
+            x: { stacked: true, grid: { display: false } },
+            y: { stacked: true, beginAtZero: true, max: 100, ticks: { callback:(v)=>v+"%" }, grid:{ display:false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q3-1 Traffic share monthly (apply filter + topN)
+      // =====================
+      const trafficFiltered = applyFilter(channelsAll, trafficShareByChannel, filterMode);
+      const trafficTop = topNPlusOthers(trafficFiltered.outChannels, trafficFiltered.outValues, topN);
+
+      charts.trafficShareMonthly = new Chart(document.getElementById("trafficShareMonthly"), {
+        type: "bar",
+        data: {
+          labels: trafficTop.labels,
+          datasets: [{
+            label: "유입 비중(%)",
+            data: trafficTop.values.map(v=>+(v*100).toFixed(1))
+          }]
+        },
+        options: {
+          ...baseOptions(),
+          scales: {
+            x: { grid:{ display:false } },
+            y: { beginAtZero:true, ticks:{ callback:(v)=>v+"%" }, grid:{ display:false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q3-3 Contribution gap (convShare - trafficShare) monthly (apply filter + topN)
+      // =====================
+      const gapData = (() => {
+        const filteredConv = applyFilter(channelsAll, convShareByChannel, filterMode);
+        const filteredTraffic = applyFilter(channelsAll, trafficShareByChannel, filterMode);
+
+        const trafficMap = new Map(filteredTraffic.outChannels.map((c,i)=>[c, filteredTraffic.outValues[i]]));
+        const pairs = filteredConv.outChannels.map((c,i)=>({c, conv: filteredConv.outValues[i], traf: trafficMap.get(c) || 0}))
+                         .sort((a,b)=>b.conv-a.conv);
+
+        const top = pairs.slice(0, topN);
+        const rest = pairs.slice(topN);
+
+        const labels = top.map(p=>p.c);
+        const values = top.map(p => +(((p.conv - p.traf) * 100).toFixed(1)));
+
+        if (rest.length > 0){
+          labels.push("Others");
+          const convSum = rest.reduce((a,b)=>a+b.conv,0);
+          const trafSum = rest.reduce((a,b)=>a+b.traf,0);
+          values.push(+(((convSum - trafSum) * 100).toFixed(1)));
+        }
+        return { labels, values };
+      })();
+
+      charts.contributionGap = new Chart(document.getElementById("contributionGap"), {
+        type: "bar",
+        data: {
+          labels: gapData.labels,
+          datasets: [{ label: "기여 격차(%p)", data: gapData.values }]
+        },
+        options: {
+          ...baseOptions(),
+          indexAxis: "y",
+          scales: {
+            x: { beginAtZero:false, ticks:{ callback:(v)=>v+"p" }, grid:{ display:false } },
+            y: { grid:{ display:false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q3-4 Scatter traffic vs CVR (weekly) — apply filter
+      // =====================
+      const scatterPoints = [];
+      for (let i=0;i<channelsAll.length;i++){
+        const c = channelsAll[i];
+        const isPaid = channelGroup.paid.has(c);
+        const isNon = channelGroup.nonpaid.has(c);
+        if(filterMode === "paid" && !isPaid) continue;
+        if(filterMode === "nonpaid" && !isNon) continue;
+
+        scatterPoints.push({
+          x: trafficWeeklyByChannel[i],
+          y: +(cvrWeeklyByChannel[i]*100).toFixed(2),
+          label: c
+        });
+      }
+
+      charts.trafficVsCvr = new Chart(document.getElementById("trafficVsCvr"), {
+        type: "scatter",
+        data: { datasets: [{ label: "채널 점", data: scatterPoints }] },
+        options: {
+          ...baseOptions(),
+          parsing: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => {
+                  const p = ctx.raw;
+                  return `${p.label}: 유입 ${p.x.toLocaleString()}, 전환율 ${p.y.toFixed(2)}%`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: { title: { display:true, text:"유입 수(Weekly)" }, grid:{ display:false } },
+            y: { title: { display:true, text:"전환율(%)" }, grid:{ display:false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q4 ICP share grouped bar (monthly) — apply filter + topN by convShare ordering
+      // =====================
+      const icpData = (() => {
+        const filteredConv = applyFilter(channelsAll, convShareByChannel, filterMode);
+        const pairs = filteredConv.outChannels.map((c,i)=>({c, w: filteredConv.outValues[i]})).sort((a,b)=>b.w-a.w);
+        const top = pairs.slice(0, topN);
+        const rest = pairs.slice(topN);
+
+        const labels = top.map(p=>p.c);
+        const inb = [];
+        const conv = [];
+
+        function idx(ch){ return channelsAll.indexOf(ch); }
+
+        top.forEach(p => {
+          const i = idx(p.c);
+          inb.push(icpShareInbound[i]*100);
+          conv.push(icpShareConversion[i]*100);
+        });
+
+        if (rest.length > 0){
+          labels.push("Others");
+          const wSum = rest.reduce((a,b)=>a+b.w,0) || 1;
+          const inbAvg = rest.reduce((a,p)=> a + p.w*icpShareInbound[idx(p.c)], 0) / wSum;
+          const convAvg = rest.reduce((a,p)=> a + p.w*icpShareConversion[idx(p.c)], 0) / wSum;
+          inb.push(inbAvg*100);
+          conv.push(convAvg*100);
+        }
+        return { labels, inb, conv };
+      })();
+
+      charts.icpShare = new Chart(document.getElementById("icpShare"), {
+        type: "bar",
+        data: {
+          labels: icpData.labels,
+          datasets: [
+            { label: "유입 기준 ICP 비중(%)", data: icpData.inb.map(v=>+v.toFixed(1)) },
+            { label: "전환 기준 ICP 비중(%)", data: icpData.conv.map(v=>+v.toFixed(1)) }
+          ]
+        },
+        options: {
+          ...baseOptions(),
+          scales: {
+            x: { grid:{ display:false } },
+            y: { beginAtZero:true, ticks:{ callback:(v)=>v+"%" }, grid:{ display:false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q4-3 ICP vs Non-ICP CVR (monthly)
+      // =====================
+      charts.icpVsNonIcpCvr = new Chart(document.getElementById("icpVsNonIcpCvr"), {
+        type: "bar",
+        data: {
+          labels: months,
+          datasets: [
+            { label: "ICP 전환율(%)", data: icpCvrMonthly.map(v=>+(v*100).toFixed(2)) },
+            { label: "Non-ICP 전환율(%)", data: nonIcpCvrMonthly.map(v=>+(v*100).toFixed(2)) }
+          ]
+        },
+        options: {
+          ...baseOptions(),
+          scales: {
+            x: { grid:{ display:false } },
+            y: { beginAtZero:true, ticks:{ callback:(v)=>v+"%" }, grid:{ display:false } }
+          }
+        }
+      });
+
+      // =====================
+      // Q5 CPA charts with overlay + WoW / MoM table
+      // =====================
+      renderDeltaMeta("meta-paidCpaInquiry", paidCpaInquiryWeekly, weeks, "WoW");
+      renderDeltaTable(
+        "table-paidCpaInquiry",
+        `이번주(${weeks[weeks.length-1]})`,
+        `전주(${weeks[weeks.length-2]})`,
+        paidCpaInquiryWeekly[paidCpaInquiryWeekly.length-1],
+        paidCpaInquiryWeekly[paidCpaInquiryWeekly.length-2]
+      );
+
+      charts.paidCpaInquiry = new Chart(document.getElementById("paidCpaInquiry"), {
+        type: "line",
+        data: {
+          labels: weeks,
+          datasets: [
+            { label:"Paid CPA(문의)", data: paidCpaInquiryWeekly, tension:0.25 },
+            { label:"비교(전주 시프트)", data: shiftedPrev(paidCpaInquiryWeekly), tension:0.25, borderDash:[6,4] }
+          ]
+        },
+        options: baseOptions()
+      });
+
+      renderDeltaMeta("meta-paidCpaPurchase", paidCpaPurchaseWeekly, weeks, "WoW");
+      renderDeltaTable(
+        "table-paidCpaPurchase",
+        `이번주(${weeks[weeks.length-1]})`,
+        `전주(${weeks[weeks.length-2]})`,
+        paidCpaPurchaseWeekly[paidCpaPurchaseWeekly.length-1],
+        paidCpaPurchaseWeekly[paidCpaPurchaseWeekly.length-2]
+      );
+
+      charts.paidCpaPurchase = new Chart(document.getElementById("paidCpaPurchase"), {
+        type: "line",
+        data: {
+          labels: weeks,
+          datasets: [
+            { label:"Paid CPA(구매)", data: paidCpaPurchaseWeekly, tension:0.25 },
+            { label:"비교(전주 시프트)", data: shiftedPrev(paidCpaPurchaseWeekly), tension:0.25, borderDash:[6,4] }
+          ]
+        },
+        options: baseOptions()
+      });
+
+      renderDeltaMeta("meta-allInCpa", allInCpaMonthly, months, "MoM");
+      renderDeltaTable(
+        "table-allInCpa",
+        `이번달(${months[months.length-1]})`,
+        `전월(${months[months.length-2]})`,
+        allInCpaMonthly[allInCpaMonthly.length-1],
+        allInCpaMonthly[allInCpaMonthly.length-2]
+      );
+
+      charts.allInCpa = new Chart(document.getElementById("allInCpa"), {
+        type: "line",
+        data: {
+          labels: months,
+          datasets: [
+            { label:"All-in CPA", data: allInCpaMonthly, tension:0.25 },
+            { label:"비교(전월 시프트)", data: shiftedPrev(allInCpaMonthly), tension:0.25, borderDash:[6,4] }
+          ]
+        },
+        options: baseOptions()
+      });
+    }
+
+    // Initial render + handlers
+    render();
+    document.getElementById("channelFilter").addEventListener("change", render);
+    document.getElementById("topN").addEventListener("change", render);
+  </script>
+</body>
+</html>
